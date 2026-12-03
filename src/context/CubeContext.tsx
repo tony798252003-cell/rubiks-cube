@@ -12,14 +12,18 @@ import { saveToStorage, loadFromStorage } from '../utils/storage'
 import { applyScramble, createSolvedState, type CubeState as CubeStickers } from '../utils/cubeState'
 import { analyzeBlindsolve } from '../utils/blindsolve'
 import { syncFromGoogleSheets, isOnline } from '../utils/googleSheets'
+import { FSRS } from '../types/fsrs'
+import { wrongPairKeys, MAX_SOLVE_ATTEMPTS, type SolveAttempt } from '../utils/blindTrainer'
 
 export type LabelMode = 'all' | 'corners' | 'edges' | 'none'
 export type LayoutMode = 'cube-focused' | 'balanced' | 'control-focused'
+export type CubeView = '3d' | 'net'
 
 export interface CubeState {
   encoding: CubeEncoding
   labelMode: LabelMode
   layoutMode: LayoutMode
+  cubeView: CubeView
   currentScramble: string | null
   cubeStickers: CubeStickers
   memo: { edges: string; corners: string } | null
@@ -28,6 +32,7 @@ export interface CubeState {
   fsrsCards: FSRSCard[]      // 新的 FSRS 系統
   dailySession: DailySession // 每日學習會話
   googleSheetsUrl: string    // Google Sheets 同步 URL
+  solveAttempts: SolveAttempt[] // 盲解模擬成績
 }
 
 export type CubeAction =
@@ -46,6 +51,9 @@ export type CubeAction =
   | { type: 'LOAD_STATE'; payload: CubeState }
   | { type: 'SET_GOOGLE_SHEETS_URL'; payload: string }
   | { type: 'SYNC_MEMORY_WORDS'; payload: MemoryWordDict }
+  | { type: 'SET_LABEL_MODE'; payload: LabelMode }
+  | { type: 'TOGGLE_CUBE_VIEW' }
+  | { type: 'ADD_SOLVE_ATTEMPT'; payload: SolveAttempt }
 
 function createDefaultSession(): DailySession {
   const today = new Date().toISOString().split('T')[0]
@@ -64,6 +72,7 @@ const defaultState: CubeState = {
   encoding: DEFAULT_ZHUYIN_ENCODING,
   labelMode: 'all',
   layoutMode: 'balanced',
+  cubeView: 'net',
   currentScramble: null,
   cubeStickers: createSolvedState(),
   memo: null,
@@ -72,6 +81,7 @@ const defaultState: CubeState = {
   fsrsCards: initializeFSRSCards(DEFAULT_MEMORY_WORDS),
   dailySession: createDefaultSession(),
   googleSheetsUrl: 'https://script.google.com/macros/s/AKfycby5xwJfK_jKXw32Xo44mpwwaX7VG0BzD5APsi5PQPZHbkGh5OlyRWJxTEV__YMB_-5R/exec',
+  solveAttempts: [],
 }
 
 function getInitialState(): CubeState {
@@ -218,6 +228,24 @@ function cubeReducer(state: CubeState, action: CubeAction): CubeState {
         memoryWords: mergedWords,
         flashcards: initializeFlashcards(mergedWords),
         fsrsCards: initializeFSRSCards(mergedWords),
+      }
+    }
+    case 'TOGGLE_CUBE_VIEW':
+      return { ...state, cubeView: state.cubeView === 'net' ? '3d' : 'net' }
+    case 'SET_LABEL_MODE':
+      return { ...state, labelMode: action.payload }
+    case 'ADD_SOLVE_ATTEMPT': {
+      // 模擬時追錯的字母對，當作字卡答「再來一次」，讓它盡快回到複習
+      const wrong = new Set(wrongPairKeys(action.payload))
+      const now = new Date()
+      const fsrs = new FSRS()
+      const fsrsCards = state.fsrsCards.map(card =>
+        wrong.has(card.id) && card.state !== 'new' ? fsrs.repeat(card, now).again.card : card
+      )
+      return {
+        ...state,
+        fsrsCards,
+        solveAttempts: [...state.solveAttempts, action.payload].slice(-MAX_SOLVE_ATTEMPTS),
       }
     }
     default:

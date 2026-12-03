@@ -2,17 +2,45 @@ import { useState } from 'react'
 import { useCubeContext } from '../hooks/useCubeContext'
 import { generateScramble } from '../utils/scramble'
 import { formatMemoWithWords } from '../types/memoryWord'
+import BlindSimulation from './BlindSimulation'
 
 export default function ControlPanel() {
   const { state, dispatch } = useCubeContext()
   const [showMemoryWords, setShowMemoryWords] = useState(true)
+  const [mode, setMode] = useState<'free' | 'sim'>('sim')
 
   const handleGenerateScramble = () => {
     const scramble = generateScramble()
     dispatch({ type: 'SET_SCRAMBLE', payload: scramble })
   }
 
+  const modeSwitch = (
+    <div className="grid grid-cols-2 gap-1 p-1 mx-2 mt-2 lg:mx-3 lg:mt-3 bg-black/30 rounded-xl flex-shrink-0" role="tablist" aria-label="練習模式">
+      {([['sim', '盲解模擬'], ['free', '自由練習']] as const).map(([m, label]) => (
+        <button
+          key={m}
+          role="tab"
+          aria-selected={mode === m}
+          onClick={() => setMode(m)}
+          className={`py-2 rounded-lg text-sm font-semibold transition-colors ${
+            mode === m ? 'bg-white/15 text-white' : 'text-gray-400 hover:text-gray-200'
+          }`}
+        >
+          {label}
+        </button>
+      ))}
+    </div>
+  )
+
+  if (mode === 'sim') {
+    return (
+      <BlindSimulation header={modeSwitch} />
+    )
+  }
+
   return (
+    <>
+    {modeSwitch}
     <div className="flex flex-col gap-2 p-2 lg:p-3">
 
       {/* 生成打亂按鈕 */}
@@ -83,5 +111,6 @@ export default function ControlPanel() {
         </div>
       )}
     </div>
+    </>
   )
 }

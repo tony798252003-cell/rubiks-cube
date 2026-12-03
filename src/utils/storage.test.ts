@@ -35,6 +35,8 @@ describe('storage', () => {
       fsrsCards: initializeFSRSCards(DEFAULT_MEMORY_WORDS),
       dailySession: createDefaultSession(),
       googleSheetsUrl: '',
+      solveAttempts: [],
+      cubeView: 'net' as const,
     }
     await saveToStorage(state)
     const loaded = await loadFromStorage()
@@ -66,6 +68,8 @@ describe('storage', () => {
       fsrsCards: initializeFSRSCards(DEFAULT_MEMORY_WORDS),
       dailySession: createDefaultSession(),
       googleSheetsUrl: '',
+      solveAttempts: [],
+      cubeView: 'net' as const,
     })
     await clearStorage()
     const loaded = await loadFromStorage()

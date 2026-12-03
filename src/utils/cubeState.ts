@@ -194,7 +194,7 @@ export function getStickerIndex(
 }
 
 // 黃上紅前（白下紅前）
-const FACE_COLOR_HEX: Record<Face, string> = {
+export const FACE_COLOR_HEX: Record<Face, string> = {
   'U': '#FFED00', 'D': '#FFFFFF', 'F': '#FF3030',
   'B': '#FF8C00', 'R': '#00FF00', 'L': '#0051BA',
 }

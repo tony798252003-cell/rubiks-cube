@@ -56,6 +56,16 @@ export function FloatingButtons() {
         </span>
       </button>
 
+      {/* 浮動按鈕 - 標籤旁：展開圖 / 3D 切換 */}
+      <button
+        onClick={() => dispatch({ type: 'TOGGLE_CUBE_VIEW' })}
+        className="absolute top-4 left-20 h-12 px-4 backdrop-blur-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-sm font-semibold rounded-full flex items-center justify-center shadow-lg hover:shadow-xl transition-all duration-200 z-10"
+        title={state.cubeView === 'net' ? '切換成 3D 方塊' : '切換成展開圖'}
+        aria-label={state.cubeView === 'net' ? '切換成 3D 方塊' : '切換成展開圖'}
+      >
+        {state.cubeView === 'net' ? '3D' : '展開圖'}
+      </button>
+
       {/* 浮動按鈕 - 右上角：練習 */}
       <button
         onClick={() => setShowFlashcardPractice(true)}

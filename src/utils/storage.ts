@@ -148,11 +148,13 @@ export async function saveToStorage(state: CubeState): Promise<void> {
     encoding: state.encoding,
     labelMode: state.labelMode,
     layoutMode: state.layoutMode,
+    cubeView: state.cubeView,
     currentScramble: state.currentScramble,
     memoryWords: state.memoryWords,
     flashcards: state.flashcards,
     fsrsCards: serializeFSRSCards(state.fsrsCards),
     dailySession: state.dailySession,
+    solveAttempts: state.solveAttempts,
     encodingVersion: ENCODING_VERSION,
     lastUpdated: new Date().toISOString(),
   }
@@ -401,6 +403,7 @@ function parseStoredData(data: any): CubeState | null {
       encoding: resolvedEncoding,
       labelMode: data.labelMode ?? 'all',
       layoutMode: data.layoutMode ?? 'balanced',
+      cubeView: data.cubeView === '3d' ? '3d' : 'net',
       currentScramble: scramble,
       cubeStickers: stickers,
       memo,
@@ -409,6 +412,7 @@ function parseStoredData(data: any): CubeState | null {
       fsrsCards,
       dailySession,
       googleSheetsUrl: data.googleSheetsUrl || 'https://script.google.com/macros/s/AKfycby5xwJfK_jKXw32Xo44mpwwaX7VG0BzD5APsi5PQPZHbkGh5OlyRWJxTEV__YMB_-5R/exec',
+      solveAttempts: Array.isArray(data.solveAttempts) ? data.solveAttempts : [],
     }
   } catch (error) {
     console.error('Failed to parse stored data:', error)
