@@ -1,7 +1,8 @@
-import { useState, useMemo, useCallback, useEffect } from 'react'
+import { useState, useMemo, useCallback, useEffect, useRef } from 'react'
 import { useCubeContext } from '../hooks/useCubeContext'
 import { FSRS, Rating, SchedulingCards, format_interval, FSRSCard } from '../types/fsrs'
 import { SessionManager, select_next_card, CardSelectionResult } from '../types/dailySession'
+import { cloudAddReview, getSyncCode } from '../utils/cloud'
 import './FlashcardPractice.css'
 
 export function FlashcardPractice() {
@@ -14,6 +15,10 @@ export function FlashcardPractice() {
   // 本地維護卡片列表和會話管理器
   const [localCards, setLocalCards] = useState<FSRSCard[]>([])
   const [localSession, setLocalSession] = useState<SessionManager | null>(null)
+
+  // 卡片出現的時間，用來記錄反應時間
+  const shownAtRef = useRef(Date.now())
+  useEffect(() => { shownAtRef.current = Date.now() }, [selectionResult])
 
   // 初始化 FSRS 和 SessionManager
   const fsrs = useMemo(() => new FSRS(), [])
@@ -98,6 +103,11 @@ export function FlashcardPractice() {
     }
 
     const updatedCard = selectedScheduling.card
+
+    if (getSyncCode()) {
+      cloudAddReview(updatedCard.id, rating, Date.now() - shownAtRef.current)
+        .catch(e => console.error('複習紀錄上傳失敗:', e))
+    }
 
     // 更新本地卡片列表
     const newLocalCards = localCards.map(card =>

@@ -1,4 +1,4 @@
-import { createContext, useReducer, useEffect, useState, ReactNode } from 'react'
+import { createContext, useReducer, useEffect, useState, useRef, useCallback, ReactNode } from 'react'
 import type { CubeEncoding } from '../types/encoding'
 import { DEFAULT_ZHUYIN_ENCODING, DEFAULT_SPEFFZ_ENCODING } from '../types/encoding'
 import type { MemoryWordDict } from '../types/memoryWord'
@@ -11,7 +11,7 @@ import { initializeFSRSCards } from '../types/fsrsMigration'
 import { saveToStorage, loadFromStorage } from '../utils/storage'
 import { applyScramble, createSolvedState, type CubeState as CubeStickers } from '../utils/cubeState'
 import { analyzeBlindsolve } from '../utils/blindsolve'
-import { syncFromGoogleSheets, isOnline } from '../utils/googleSheets'
+import { cloudLoad, cloudUpsertCards, cloudAddSolve, getSyncCode, captureSyncCodeFromUrl } from '../utils/cloud'
 import { FSRS } from '../types/fsrs'
 import { wrongPairKeys, MAX_SOLVE_ATTEMPTS, type SolveAttempt } from '../utils/blindTrainer'
 
@@ -53,6 +53,7 @@ export type CubeAction =
   | { type: 'SYNC_MEMORY_WORDS'; payload: MemoryWordDict }
   | { type: 'SET_LABEL_MODE'; payload: LabelMode }
   | { type: 'TOGGLE_CUBE_VIEW' }
+  | { type: 'LOAD_CLOUD'; payload: { cards: FSRSCard[]; solves: SolveAttempt[] } }
   | { type: 'ADD_SOLVE_ATTEMPT'; payload: SolveAttempt }
 
 function createDefaultSession(): DailySession {
@@ -164,6 +165,7 @@ function cubeReducer(state: CubeState, action: CubeAction): CubeState {
         ...state,
         memoryWords: updatedMemoryWords,
         flashcards: updatedFlashcards,
+        fsrsCards: mergeCardsWithWords(state.fsrsCards, { [key]: word }),
       }
     }
     case 'RESET_MEMORY_WORDS':
@@ -227,7 +229,21 @@ function cubeReducer(state: CubeState, action: CubeAction): CubeState {
         ...state,
         memoryWords: mergedWords,
         flashcards: initializeFlashcards(mergedWords),
-        fsrsCards: initializeFSRSCards(mergedWords),
+        // 只更新字、補上新字母對，保留既有的複習進度
+        fsrsCards: mergeCardsWithWords(state.fsrsCards, syncedWords),
+      }
+    }
+    case 'LOAD_CLOUD': {
+      const { cards, solves } = action.payload
+      const words: MemoryWordDict = {}
+      for (const c of cards) words[c.id] = c.word
+      const cloudIds = new Set(solves.map(s => s.id))
+      const localOnly = state.solveAttempts.filter(s => !cloudIds.has(s.id))
+      return {
+        ...state,
+        fsrsCards: cards.length > 0 ? cards : state.fsrsCards,
+        memoryWords: { ...state.memoryWords, ...words },
+        solveAttempts: [...solves, ...localOnly].sort((a, b) => a.date - b.date).slice(-MAX_SOLVE_ATTEMPTS),
       }
     }
     case 'TOGGLE_CUBE_VIEW':
@@ -253,9 +269,31 @@ function cubeReducer(state: CubeState, action: CubeAction): CubeState {
   }
 }
 
+export function mergeCardsWithWords(cards: FSRSCard[], words: MemoryWordDict): FSRSCard[] {
+  const fsrs = new FSRS()
+  const byId = new Map(cards.map(c => [c.id, c]))
+  for (const [key, word] of Object.entries(words)) {
+    if (!word || word === '未定' || [...key].length !== 2) continue
+    const existing = byId.get(key)
+    if (existing) {
+      if (existing.word !== word) byId.set(key, { ...existing, word })
+    } else {
+      byId.set(key, fsrs.create_card(key, key[0], key[1], word))
+    }
+  }
+  return [...byId.values()]
+}
+
+export type CloudStatus =
+  | { kind: 'off' }
+  | { kind: 'loading' }
+  | { kind: 'ok'; at: number }
+  | { kind: 'error'; message: string }
+
 interface CubeContextValue {
   state: CubeState
   dispatch: React.Dispatch<CubeAction>
+  cloud: CloudStatus
 }
 
 export const CubeContext = createContext<CubeContextValue | undefined>(undefined)
@@ -263,6 +301,10 @@ export const CubeContext = createContext<CubeContextValue | undefined>(undefined
 export function CubeProvider({ children }: { children: ReactNode }) {
   const [state, dispatch] = useReducer(cubeReducer, undefined, getInitialState)
   const [isLoaded, setIsLoaded] = useState(false)
+  const [cloud, setCloud] = useState<CloudStatus>({ kind: 'off' })
+  const [cloudReady, setCloudReady] = useState(false)
+  const pushedCards = useRef<Map<string, FSRSCard>>(new Map())
+  const pushedSolves = useRef<Set<string>>(new Set())
 
   // 初次加載時從存儲讀取數據
   useEffect(() => {
@@ -275,26 +317,50 @@ export function CubeProvider({ children }: { children: ReactNode }) {
     })
   }, [])
 
-  // 自動同步 Google Sheets（開啟時）
+  // 雲端（Supabase）為字卡與成績的正本：本機載入後再拉雲端覆蓋
+  // Google Sheets 不再自動同步（2026-12-03 改以 Anki 匯入的記憶字為準）
   useEffect(() => {
     if (!isLoaded) return
-    if (!state.googleSheetsUrl) return
-    if (!isOnline()) return
+    captureSyncCodeFromUrl()
+    if (!getSyncCode()) return
+    setCloud({ kind: 'loading' })
+    cloudLoad()
+      .then(data => {
+        pushedCards.current = new Map(data.cards.map(c => [c.id, c]))
+        pushedSolves.current = new Set(data.solves.map(s => s.id))
+        dispatch({ type: 'LOAD_CLOUD', payload: data })
+        setCloudReady(true)
+        setCloud({ kind: 'ok', at: Date.now() })
+      })
+      .catch((e: Error) => setCloud({ kind: 'error', message: e.message }))
+  }, [isLoaded])
 
-    // 延遲 1 秒後同步，避免阻塞初始載入
-    const timer = setTimeout(async () => {
-      try {
-        console.log('🔄 自動同步 Google Sheets...')
-        const syncedWords = await syncFromGoogleSheets(state.googleSheetsUrl)
-        dispatch({ type: 'SYNC_MEMORY_WORDS', payload: syncedWords })
-        console.log('✅ Google Sheets 自動同步完成')
-      } catch (error) {
-        console.error('❌ Google Sheets 自動同步失敗:', error)
-      }
-    }, 1000)
+  // 只把有變動的字卡和新成績寫回雲端；失敗的留著，下次變動或恢復連線時再送
+  const flushCloud = useCallback(() => {
+    if (!cloudReady) return
+    const changed = state.fsrsCards.filter(c => pushedCards.current.get(c.id) !== c)
+    const newSolves = state.solveAttempts.filter(s => !pushedSolves.current.has(s.id))
+    if (changed.length === 0 && newSolves.length === 0) return
+    const jobs: Promise<void>[] = []
+    if (changed.length > 0) {
+      jobs.push(cloudUpsertCards(changed).then(() => {
+        for (const c of changed) pushedCards.current.set(c.id, c)
+      }))
+    }
+    for (const s of newSolves) {
+      jobs.push(cloudAddSolve(s).then(() => { pushedSolves.current.add(s.id) }))
+    }
+    Promise.all(jobs)
+      .then(() => setCloud({ kind: 'ok', at: Date.now() }))
+      .catch((e: Error) => setCloud({ kind: 'error', message: e.message }))
+  }, [cloudReady, state.fsrsCards, state.solveAttempts])
 
-    return () => clearTimeout(timer)
-  }, [isLoaded, state.googleSheetsUrl])
+  useEffect(() => { flushCloud() }, [flushCloud])
+
+  useEffect(() => {
+    window.addEventListener('online', flushCloud)
+    return () => window.removeEventListener('online', flushCloud)
+  }, [flushCloud])
 
   // 保存狀態變更（使用 debounce 優化性能，並立即保存關鍵更新）
   useEffect(() => {
@@ -330,7 +396,7 @@ export function CubeProvider({ children }: { children: ReactNode }) {
   }, [state, isLoaded])
 
   return (
-    <CubeContext.Provider value={{ state, dispatch }}>
+    <CubeContext.Provider value={{ state, dispatch, cloud }}>
       {children}
     </CubeContext.Provider>
   )

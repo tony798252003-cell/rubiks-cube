@@ -2,6 +2,7 @@ import { useState, useRef } from 'react'
 import { useCubeContext } from '../hooks/useCubeContext'
 import { createPortal } from 'react-dom'
 import EncodingPanel from './EncodingPanel'
+import { CloudSyncSetting } from './CloudSyncSetting'
 import { MemoryWordEditor } from './MemoryWordEditor'
 import {
   exportProgress,
@@ -159,6 +160,8 @@ export function SettingsMenu() {
           {/* 選單內容 */}
           <div className="flex-1 overflow-y-auto">
             <div className="max-w-2xl mx-auto p-4">
+              <CloudSyncSetting />
+
               {/* 編碼設定 */}
               <button
                 onClick={() => setShowEncodingPanel(true)}
